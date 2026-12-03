@@ -1,5 +1,7 @@
 //! Slot surface themes.
 
+use manganis::Asset;
+
 /// A complete slot surface theme.
 pub trait SlotTheme: Send + Sync + 'static {
     /// Returns the stable theme id.
@@ -9,16 +11,19 @@ pub trait SlotTheme: Send + Sync + 'static {
 }
 
 /// A theme selected at runtime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub id: &'static str,
     pub css: &'static str,
+    pub asset: Asset,
 }
 
+impl Eq for Theme {}
+
 impl Theme {
-    /// Creates a theme from an id and its rules.
-    pub const fn new(id: &'static str, css: &'static str) -> Self {
-        Self { id, css }
+    /// Creates a theme from its id, embedded rules, and asset.
+    pub const fn new(id: &'static str, css: &'static str, asset: Asset) -> Self {
+        Self { id, css, asset }
     }
 }
 
@@ -39,9 +44,9 @@ impl Default for Theme {
 }
 
 /// Dark slot theme.
-pub const DARK: Theme = bevy_dioxus_slots_macro::theme!("../../assets/themes/dark.css");
+pub const DARK: Theme = bevy_dioxus_slots_macro::theme!("dx_assets/themes/dark.css");
 /// Light slot theme.
-pub const LIGHT: Theme = bevy_dioxus_slots_macro::theme!("../../assets/themes/light.css");
+pub const LIGHT: Theme = bevy_dioxus_slots_macro::theme!("dx_assets/themes/light.css");
 
 /// Returns whether css defines a rule for a selector.
 #[doc(hidden)]
@@ -146,6 +151,21 @@ mod tests {
     #[test]
     fn default_theme_is_dark() {
         assert_eq!(Theme::default(), DARK);
+    }
+
+    fn rule_body<'a>(css: &'a str, selector: &str) -> &'a str {
+        let start = css.find(selector).expect("rule");
+        let rest = &css[start + selector.len()..];
+        &rest[..rest.find('}').expect("rule end")]
+    }
+
+    #[test]
+    fn grip_band_is_filled_in_every_preset() {
+        for theme in [DARK, LIGHT] {
+            let body = rule_body(theme.css, ".slot-grip {");
+            assert!(body.contains("background"), "{}", theme.id);
+            assert!(!body.contains("transparent"), "{}", theme.id);
+        }
     }
 
     #[test]

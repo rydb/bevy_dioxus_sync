@@ -54,14 +54,24 @@ fn expand_theme(path: LitStr) -> syn::Result<proc_macro2::TokenStream> {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("theme");
-    let css_path = if Path::new(&relative).is_absolute() {
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|_err| {
+        syn::Error::new(
+            path.span(),
+            "CARGO_MANIFEST_DIR is not set for the theme crate",
+        )
+    })?;
+    let source_path = Path::new(&manifest_dir).join(&relative);
+    let css = std::fs::read_to_string(&source_path).map_err(|_err| {
+        syn::Error::new(
+            path.span(),
+            format!("failed to read theme stylesheet {}", source_path.display()),
+        )
+    })?;
+    let css = LitStr::new(&css, path.span());
+    let asset_path = if Path::new(&relative).is_absolute() {
         quote!(#path)
     } else {
-        quote!(::core::concat!(
-            ::core::env!("CARGO_MANIFEST_DIR"),
-            "/",
-            #path
-        ))
+        quote!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #path))
     };
     let assertions = rules.iter().map(|rule| {
         let selector = LitStr::new(&rule.selector, path.span());
@@ -82,9 +92,11 @@ fn expand_theme(path: LitStr) -> syn::Result<proc_macro2::TokenStream> {
     let id = LitStr::new(id, path.span());
     Ok(quote! {
         {
-            const __THEME_CSS: &str = ::core::include_str!(#css_path);
+            use ::bevy_dioxus_render::manganis as manganis;
+            const __THEME_CSS: &str = #css;
+            const __THEME_ASSET: manganis::Asset = manganis::asset!(#asset_path);
             #( #assertions )*
-            ::bevy_dioxus_render::slots::Theme::new(#id, __THEME_CSS)
+            ::bevy_dioxus_render::slots::Theme::new(#id, __THEME_CSS, __THEME_ASSET)
         }
     })
 }

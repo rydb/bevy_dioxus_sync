@@ -3,5 +3,5 @@
 use manganis::css_module;
 
 /// Panel surface stylesheet classes.
-#[css_module("./style.css")]
+#[css_module("src/slots/style.css")]
 pub(crate) struct SlotsStyle;

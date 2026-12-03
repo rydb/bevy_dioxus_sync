@@ -260,6 +260,11 @@ impl FloatPanels {
         self.panels.get(&key)
     }
 
+    /// Returns a floating slot by its raw identity.
+    pub fn float_raw(&self, raw: u64) -> Option<&FloatPanel> {
+        self.float_by_key(FloatKey::from_raw(raw))
+    }
+
     /// Returns a mutable floating slot by identity.
     pub(crate) fn get_mut(&mut self, key: FloatKey) -> Option<&mut FloatPanel> {
         self.panels.get_mut(&key)

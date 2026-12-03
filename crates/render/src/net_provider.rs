@@ -179,4 +179,59 @@ mod tests {
         let served = scope_css_module("/assets/slots-2fb3dca5.css", body.clone());
         assert_eq!(served, body);
     }
+
+    #[test]
+    fn linked_stylesheets_reload_after_the_file_changes() {
+        use blitz_dom::DocumentConfig;
+        use blitz_traits::shell::{ColorScheme, Viewport as BlitzViewport};
+        use dioxus::prelude::*;
+        use dioxus_core::VirtualDom;
+        use dioxus_native::DioxusDocument;
+
+        #[derive(Props, Clone, PartialEq)]
+        struct ProbeProps {
+            href: String,
+        }
+
+        fn probe(props: ProbeProps) -> Element {
+            rsx! {
+                link { rel: "stylesheet", href: "{props.href}" }
+                div { id: "probe", "probe" }
+            }
+        }
+
+        fn probe_width(doc: &DioxusDocument) -> f64 {
+            let inner = doc.inner.borrow();
+            let id = inner.get_element_by_id("probe").expect("probe element");
+            inner
+                .get_client_bounding_rect(id)
+                .expect("probe layout")
+                .width
+        }
+
+        let dir = std::env::temp_dir().join(format!("bevy_dioxus_css_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let css = dir.join("probe.css");
+        std::fs::write(&css, "#probe { width: 111px; height: 20px; }").unwrap();
+        let href = css.to_str().unwrap().to_string();
+
+        let mut doc = DioxusDocument::new(
+            VirtualDom::new_with_props(probe, ProbeProps { href: href.clone() }),
+            DocumentConfig {
+                viewport: Some(BlitzViewport::new(400, 300, 1.0, ColorScheme::Light)),
+                net_provider: Some(BevyNetProvider::shared()),
+                ..Default::default()
+            },
+        );
+        doc.initial_build();
+        doc.inner.borrow_mut().resolve(0.0);
+        assert_eq!(probe_width(&doc), 111.0);
+
+        std::fs::write(&css, "#probe { width: 222px; height: 20px; }").unwrap();
+        doc.inner.borrow_mut().reload_resource_by_href(&href);
+        doc.inner.borrow_mut().resolve(0.0);
+        assert_eq!(probe_width(&doc), 222.0);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

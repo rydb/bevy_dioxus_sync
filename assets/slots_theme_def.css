@@ -1,6 +1,7 @@
 /* Selectors every slot theme must implement. */
 .slot-surface {}
 .slot-panel {}
+.slot-outline {}
 .slot-float {}
 .slot-title {}
 .slot-body {}
@@ -11,7 +12,9 @@
 .slot-op:hover {}
 .slot-grip {}
 .slot-grip:hover {}
-.slot-grip-active {}
+.slot-grip.slot-grip-active {}
+.slot-grip-grab:hover .slot-grip {}
+.slot-grip-grab .slot-grip.slot-grip-active {}
 .slot-slot-handle {}
 .slot-minimized-bar {}
 .slot-minimized-entry {}

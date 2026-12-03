@@ -165,6 +165,7 @@ impl VdomWorker {
         std::thread::Builder::new()
             .name(format!("vdom-worker-{}", entity.index()))
             .spawn(move || {
+                debug!("vdom-worker-{}: started", entity.index());
                 let mut document = sendable.take();
 
                 struct WorkerWaker {
@@ -265,6 +266,14 @@ impl VdomWorker {
                     let mut submitted = false;
                     let mut cursor_dirty = false;
 
+                    // Messages can add stylesheets, so they are applied before
+                    // input creates state snapshots for the next resolve.
+                    while let Ok(msg) = messages_recv.try_recv() {
+                        process_dioxus_message(&mut document, msg, &waker);
+                        needs_paint = true;
+                        should_paint = true;
+                    }
+
                     // Hit tests read the paint tree, so pending layout changes
                     // are resolved before any input event is routed.
                     if needs_paint {
@@ -351,12 +360,6 @@ impl VdomWorker {
                         let _ = result_tx.try_send(VdomResult::NeedsEcho { entity });
                     }
 
-                    while let Ok(msg) = messages_recv.try_recv() {
-                        process_dioxus_message(&mut document, msg, &waker);
-                        needs_paint = true;
-                        should_paint = true;
-                    }
-
                     if should_paint && needs_paint {
                         scene = paint(&mut document, animation_time, scene, &result_tx);
                         needs_paint = false;
@@ -367,16 +370,59 @@ impl VdomWorker {
     }
 }
 
+/// Collects the href of every linked stylesheet in the document.
+fn stylesheet_hrefs(doc: &DioxusDocument) -> Vec<String> {
+    let inner = doc.inner.borrow();
+    let mut hrefs = Vec::new();
+    let mut pending = vec![inner.root_element().id];
+
+    while let Some(node_id) = pending.pop() {
+        let Some(node) = inner.get_node(node_id) else {
+            continue;
+        };
+        if let Some(element) = node.element_data() {
+            let is_stylesheet = element.name.local == LocalName::from("link")
+                && element.attr(LocalName::from("rel")).is_some_and(|rel| {
+                    rel.split_ascii_whitespace()
+                        .any(|part| part == "stylesheet")
+                });
+            if is_stylesheet && let Some(href) = element.attr(LocalName::from("href")) {
+                hrefs.push(href.to_string());
+            }
+        }
+        pending.extend(node.children.iter().copied());
+    }
+
+    hrefs
+}
+
+/// Reloads every linked stylesheet by the href it already holds.
+///
+/// The dev server reports served asset names, which do not always match the href on the
+/// mounted link, so the links are re-fetched by their own href instead.
+fn reload_linked_stylesheets(doc: &mut DioxusDocument) {
+    let hrefs = stylesheet_hrefs(doc);
+    if hrefs.is_empty() {
+        return;
+    }
+
+    let mut inner = doc.inner.borrow_mut();
+    for href in hrefs {
+        inner.reload_resource_by_href(&href);
+    }
+}
+
 /// Process a single dioxus message inside the worker.
 fn process_dioxus_message(doc: &mut DioxusDocument, msg: DioxusMessage, waker: &std::task::Waker) {
     match msg {
         DioxusMessage::Devserver(devserver_msg) => match devserver_msg {
             DevserverMsg::HotReload(hotreload_message) => {
-                dioxus_devtools::apply_changes(&doc.vdom, &hotreload_message);
-                for asset_path in &hotreload_message.assets {
-                    if let Some(url) = asset_path.to_str() {
-                        doc.inner.borrow_mut().reload_resource_by_href(url);
-                    }
+                if let Err(_err) = dioxus_devtools::try_apply_changes(&doc.vdom, &hotreload_message)
+                {
+                    error!("hot reload patch rejected: {_err}");
+                }
+                if !hotreload_message.assets.is_empty() {
+                    reload_linked_stylesheets(doc);
                 }
             }
             DevserverMsg::FullReloadStart => {}
@@ -486,6 +532,7 @@ fn paint(
         0,
         0,
     );
+    debug!("vdom worker: scene {width}x{height} ready");
 
     if result_tx
         .send(VdomResult::SceneReady {
@@ -499,4 +546,29 @@ fn paint(
     }
 
     Scene::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blitz_dom::DocumentConfig;
+    use dioxus::prelude::*;
+    use dioxus_core::VirtualDom;
+    use dioxus_native::DioxusDocument;
+
+    fn probe() -> Element {
+        rsx! {
+            link { rel: "stylesheet", href: "theme.css" }
+            link { rel: "preload", href: "font.ttf" }
+            div { "probe" }
+        }
+    }
+
+    #[test]
+    fn stylesheet_hrefs_skips_links_without_the_stylesheet_rel() {
+        let mut doc = DioxusDocument::new(VirtualDom::new(probe), DocumentConfig::default());
+        doc.initial_build();
+
+        assert_eq!(stylesheet_hrefs(&doc), vec!["theme.css".to_string()]);
+    }
 }

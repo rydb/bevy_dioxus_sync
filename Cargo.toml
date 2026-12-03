@@ -36,6 +36,8 @@ bevy_dioxus_interop = {path = "./crates/interop", version = "0.2"}
 bevy_dioxus_messages = {path = "./crates/messages", version = "0.2"}
 bevy_dioxus_tracing = {path = "./crates/tracing", version = "0.2"}
 bevy_dioxus_sync = {path = "./bevy_dioxus_sync", version = "0.2"}
+dioxus_bevy_signals = {path = "../queued_signal/crates/dioxus_bevy_signals"}
+queued_signal = {path = "../queued_signal/queued_signal"}
 
 bevy = {version = "0.20", default-features = false}
 bevy_ecs = {version = "0.20"}
@@ -95,4 +97,3 @@ async-std = "1.13"
 crossbeam-channel = "0.5"
 wgpu = "30"
 wgpu-types = "30"
-dioxus_bevy_signals = {path = "../queued_signal/crates/dioxus_bevy_signals"}

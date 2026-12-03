@@ -25,7 +25,7 @@ struct Hints;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.build().disable::<bevy::log::LogPlugin>())
+        .add_plugins(DefaultPlugins)
         .add_plugins(DioxusPlugin {
             bevy_info_refresh_fps: 30,
             dioxus_render_fps_cap: 60,

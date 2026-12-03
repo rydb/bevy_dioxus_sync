@@ -49,7 +49,7 @@ impl std::fmt::Debug for LayoutSystem {
 }
 
 /// Ui for a given entity's surface
-#[derive(Component, Clone, Default)]
+#[derive(Component, Clone, Default, PartialEq)]
 #[require(DioxusUiQuad)]
 pub struct DioxusUi {
     /// Layout drawn on the surface.

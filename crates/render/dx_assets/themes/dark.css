@@ -4,7 +4,10 @@
 
 .slot-panel {
     background: #1b1b1b;
-    border: 1px solid #3c3c3c;
+}
+
+.slot-outline {
+    border: 2px solid #323232;
 }
 
 .slot-float {
@@ -26,33 +29,33 @@
 .slot-tab {
     background: #3c3c3c;
     color: #b4b4b4;
-    border: none;
     border-radius: 2px;
-    padding: 2px 6px;
 }
 
 .slot-tab:hover {
     background: #464646;
     color: #f0f0f0;
-    border: 1px solid #969696;
+    border-color: #969696;
 }
 
 .slot-tab-active {
     background: #005c80;
     color: #c0deff;
-    border: none;
+    border-color: #0b6f96;
     border-radius: 2px;
-    padding: 2px 6px;
+}
+
+.slot-tab-active:hover,
+.slot-tab-active:active {
+    background: #007aa8;
+    color: #e6f6ff;
+    border-color: #4db8e8;
 }
 
 .slot-op {
     background: transparent;
     color: #b4b4b4;
-    border: none;
     border-radius: 2px;
-    width: 20px;
-    height: 20px;
-    padding: 0;
     font-size: 13px;
     line-height: 1;
 }
@@ -64,14 +67,22 @@
 
 .slot-grip {
     color: #8c8c8c;
-    background: transparent;
+    background: #1b1b1b;
 }
 
 .slot-grip:hover {
     background: #464646;
 }
 
-.slot-grip-active {
+.slot-grip.slot-grip-active {
+    background: #373737;
+}
+
+.slot-grip-grab:hover .slot-grip {
+    background: #464646;
+}
+
+.slot-grip-grab .slot-grip.slot-grip-active {
     background: #373737;
 }
 
@@ -90,9 +101,7 @@
 .slot-minimized-entry {
     background: #3c3c3c;
     color: #b4b4b4;
-    border: none;
     border-radius: 2px;
-    padding: 2px 6px;
 }
 
 .slot-minimized-entry:hover {
@@ -103,38 +112,33 @@
 button {
     background: #3c3c3c;
     color: #b4b4b4;
-    border: none;
     border-radius: 2px;
-    padding: 4px 8px;
 }
 
 button:hover {
     background: #464646;
     color: #f0f0f0;
-    border: 1px solid #969696;
+    border-color: #969696;
 }
 
 button:active {
     background: #373737;
     color: #ffffff;
-    border: 1px solid #ffffff;
+    border-color: #ffffff;
 }
 
 input,
 textarea {
     background: #0a0a0a;
     color: #8c8c8c;
-    border: 1px solid #3c3c3c;
+    border-color: #3c3c3c;
     border-radius: 2px;
-    padding: 4px 6px;
 }
 
 select {
     background: #3c3c3c;
     color: #b4b4b4;
-    border: none;
     border-radius: 2px;
-    padding: 4px 6px;
 }
 
 a {

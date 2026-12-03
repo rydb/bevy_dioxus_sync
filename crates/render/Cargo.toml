@@ -65,6 +65,7 @@ manganis-core = {workspace = true}
 bevy_dioxus_slots_macro = {workspace = true}
 bevy_dioxus_interop = {workspace = true}
 bevy_dioxus_tracing = {workspace = true}
+queued_signal = {workspace = true}
 dioxus_bevy_signals = {workspace = true}
 
 [features]

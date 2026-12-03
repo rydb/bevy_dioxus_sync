@@ -12,7 +12,7 @@
 .slot-title {
     display: flex;
     align-items: center;
-    gap: 4px;
+    overflow: hidden;
     font-size: 13px;
     line-height: 1.2;
 }
@@ -23,13 +23,27 @@
 
 .slot-tab,
 .slot-tab-active {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid transparent;
     border-radius: 3px;
-    padding: 2px 6px;
+    padding: 2px 0;
+    box-sizing: border-box;
+}
+
+.slot-tab-label {
+    display: inline-block;
+    overflow: hidden;
+    white-space: nowrap;
+    padding-right: 1ch;
+    mask-image: linear-gradient(to right, black 82%, transparent);
 }
 
 .slot-ops {
     margin-left: auto;
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     gap: 4px;
 }
@@ -43,6 +57,7 @@
     width: 20px;
     height: 20px;
     padding: 0;
+    border: 1px solid transparent;
     box-sizing: border-box;
     border-radius: 3px;
     font-family: monospace;
@@ -50,9 +65,7 @@
     line-height: 1;
 }
 
-.slot-grip {
-    background: transparent;
-}
+.slot-grip {}
 
 .slot-grip-active {
     pointer-events: auto;
@@ -81,6 +94,7 @@
 }
 
 .slot-minimized-entry {
+    border: 1px solid transparent;
     border-radius: 3px;
     padding: 2px 6px;
 }
@@ -95,4 +109,17 @@ textarea {
 
 button {
     cursor: pointer;
+    border: 1px solid transparent;
+    padding: 4px 8px;
+}
+
+select {
+    border: 1px solid transparent;
+    padding: 4px 6px;
+}
+
+input,
+textarea {
+    border: 1px solid transparent;
+    padding: 4px 6px;
 }

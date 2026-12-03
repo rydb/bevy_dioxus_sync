@@ -1,6 +1,8 @@
 use std::any::TypeId;
 
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use dioxus_bevy_signals::query::ComponentMirrorHandle;
+
+use crate::layout::{DioxusUi, LayoutSystem};
 
 use super::float::{FloatKey, FloatPanel, FloatPanels};
 use super::slot::{FiveSlots, Slot, SlotSide, SlotState};
@@ -8,52 +10,50 @@ use super::solver::{RectPx, ResizeEdge, Vec2Px, Viewport};
 use super::surface::PanelKey;
 
 /// Command applied to the slot that issued it.
-pub trait SlotCommand: Send + 'static {
+pub trait SlotCommand: Send + Sync + 'static {
     /// Result returned by the command.
     type Out;
 
     /// Applies the command to the issuing slot.
-    fn apply(self, context: &mut SlotContext<'_>) -> Self::Out;
+    fn apply(&self, context: &mut SlotContext<'_>) -> Self::Out;
 }
 
 /// Command applied to the surface that hosts the issuing slot.
-pub trait SurfaceCommand: Send + 'static {
+pub trait SurfaceCommand: Send + Sync + 'static {
     /// Result returned by the command.
     type Out;
 
     /// Applies the command to the issuing slot through a surface context.
-    fn apply(self, context: &mut SurfaceContext<'_>) -> Self::Out;
+    fn apply(&self, context: &mut SurfaceContext<'_>) -> Self::Out;
 }
 
 /// Type-erased slot command used by the command queue.
 #[doc(hidden)]
-pub trait ErasedSlotCommand: Send + 'static {
+pub trait ErasedSlotCommand: Send + Sync + 'static {
     /// Applies the command to a target.
-    fn apply_erased(self: Box<Self>, target: PanelKey, surface: &mut FiveSlots);
+    fn apply_erased(&self, target: PanelKey, surface: &mut FiveSlots);
 }
 
 impl<C: SlotCommand<Out = ()>> ErasedSlotCommand for C {
-    fn apply_erased(self: Box<Self>, target: PanelKey, surface: &mut FiveSlots) {
-        let command = *self;
+    fn apply_erased(&self, target: PanelKey, surface: &mut FiveSlots) {
         let Some(mut context) = slot_context(surface, target) else {
             return;
         };
-        let _ = command.apply(&mut context);
+        let _ = self.apply(&mut context);
     }
 }
 
 /// Type-erased surface command used by the command queue.
 #[doc(hidden)]
-pub trait ErasedSurfaceCommand: Send + 'static {
+pub trait ErasedSurfaceCommand: Send + Sync + 'static {
     /// Applies the command to a target.
-    fn apply_erased(self: Box<Self>, target: PanelKey, surface: &mut FiveSlots);
+    fn apply_erased(&self, target: PanelKey, surface: &mut FiveSlots);
 }
 
 impl<C: SurfaceCommand<Out = ()>> ErasedSurfaceCommand for C {
-    fn apply_erased(self: Box<Self>, target: PanelKey, surface: &mut FiveSlots) {
-        let command = *self;
+    fn apply_erased(&self, target: PanelKey, surface: &mut FiveSlots) {
         let mut context = SurfaceContext::new(surface, target);
-        let _ = command.apply(&mut context);
+        let _ = self.apply(&mut context);
     }
 }
 
@@ -212,7 +212,7 @@ pub struct SelectTab(pub TypeId);
 impl SlotCommand for SelectTab {
     type Out = ();
 
-    fn apply(self, context: &mut SlotContext<'_>) {
+    fn apply(&self, context: &mut SlotContext<'_>) {
         context.slot_mut().select_id(self.0);
     }
 }
@@ -223,7 +223,7 @@ pub struct MinimizeSlot;
 impl SlotCommand for MinimizeSlot {
     type Out = ();
 
-    fn apply(self, context: &mut SlotContext<'_>) {
+    fn apply(&self, context: &mut SlotContext<'_>) {
         context.slot_mut().state = SlotState::Minimized;
     }
 }
@@ -234,7 +234,7 @@ pub struct OpenSlot;
 impl SlotCommand for OpenSlot {
     type Out = ();
 
-    fn apply(self, context: &mut SlotContext<'_>) {
+    fn apply(&self, context: &mut SlotContext<'_>) {
         context.slot_mut().state = SlotState::Open;
     }
 }
@@ -245,7 +245,7 @@ pub struct CloseSlot;
 impl SurfaceCommand for CloseSlot {
     type Out = ();
 
-    fn apply(self, context: &mut SurfaceContext<'_>) {
+    fn apply(&self, context: &mut SurfaceContext<'_>) {
         match float_key(context.target()) {
             Some(key) => {
                 context.float_panels_mut().close(key);
@@ -265,7 +265,7 @@ pub struct RaiseFloat;
 impl SurfaceCommand for RaiseFloat {
     type Out = ();
 
-    fn apply(self, context: &mut SurfaceContext<'_>) {
+    fn apply(&self, context: &mut SurfaceContext<'_>) {
         if let Some(key) = float_key(context.target()) {
             context.float_panels_mut().raise(key);
         }
@@ -283,7 +283,7 @@ pub struct MoveFloat {
 impl SurfaceCommand for MoveFloat {
     type Out = ();
 
-    fn apply(self, context: &mut SurfaceContext<'_>) {
+    fn apply(&self, context: &mut SurfaceContext<'_>) {
         if let Some(key) = float_key(context.target()) {
             context.float_panels_mut().drag(
                 key,
@@ -308,7 +308,7 @@ pub struct ResizeFloat {
 impl SurfaceCommand for ResizeFloat {
     type Out = ();
 
-    fn apply(self, context: &mut SurfaceContext<'_>) {
+    fn apply(&self, context: &mut SurfaceContext<'_>) {
         if let Some(key) = float_key(context.target()) {
             context.float_panels_mut().resize(
                 key,
@@ -333,7 +333,7 @@ pub struct ResizeSlot {
 impl SurfaceCommand for ResizeSlot {
     type Out = ();
 
-    fn apply(self, context: &mut SurfaceContext<'_>) {
+    fn apply(&self, context: &mut SurfaceContext<'_>) {
         context.resize_edge(self.side, self.viewport, self.start_px, self.delta_px);
     }
 }
@@ -386,85 +386,75 @@ impl CommandQueue {
         self.surfaces.push(SurfaceJob { target, command });
     }
 
-    pub(crate) fn push_slot_job(&mut self, job: SlotJob) {
-        self.slots.push(job);
-    }
-
-    pub(crate) fn push_surface_job(&mut self, job: SurfaceJob) {
-        self.surfaces.push(job);
-    }
-
     /// Returns whether the queue has no commands.
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty() && self.surfaces.is_empty()
     }
 
-    /// Applies every queued command in insertion order.
+    /// Applies every queued command in insertion order to one layout.
     pub fn apply(&mut self, surface: &mut FiveSlots) {
-        for job in self.slots.drain(..) {
+        let commands = std::mem::take(self);
+        commands.run(surface);
+    }
+
+    /// Applies every queued command through the mirrored root component.
+    pub fn apply_mirror(&mut self, ui: &ComponentMirrorHandle<DioxusUi>) {
+        let commands = std::mem::take(self);
+        ui.mutate(move |ui: &mut DioxusUi| {
+            let Some(LayoutSystem::FiveSlots(slots)) = ui.layout.as_mut() else {
+                return;
+            };
+            commands.run(slots);
+        });
+    }
+
+    fn run(&self, surface: &mut FiveSlots) {
+        for job in &self.slots {
             job.command.apply_erased(job.target, surface);
         }
-        for job in self.surfaces.drain(..) {
+        for job in &self.surfaces {
             job.command.apply_erased(job.target, surface);
         }
     }
 }
 
-/// Sends commands to the surface root.
+/// Applies commands through the mirrored root.
 #[derive(Clone)]
 pub struct CommandSender {
-    slot_tx: UnboundedSender<SlotJob>,
-    surface_tx: UnboundedSender<SurfaceJob>,
+    mirror: ComponentMirrorHandle<DioxusUi>,
 }
 
 impl CommandSender {
+    /// Creates a sender over the mirrored root.
+    pub fn new(mirror: ComponentMirrorHandle<DioxusUi>) -> Self {
+        Self { mirror }
+    }
+
     /// Sends a slot command for a target.
     pub fn send_slot(&self, target: PanelKey, command: impl SlotCommand<Out = ()> + 'static) {
-        let _ = self.slot_tx.send(SlotJob {
-            target,
-            command: Box::new(command),
-        });
+        let mut queue = CommandQueue::default();
+        queue.push_slot(target, command);
+        queue.apply_mirror(&self.mirror);
     }
 
     /// Sends an already boxed slot command.
     pub fn send_slot_boxed(&self, target: PanelKey, command: Box<dyn ErasedSlotCommand>) {
-        let _ = self.slot_tx.send(SlotJob { target, command });
+        let mut queue = CommandQueue::default();
+        queue.push_slot_boxed(target, command);
+        queue.apply_mirror(&self.mirror);
     }
 
     /// Sends a surface command for a target.
     pub fn send_surface(&self, target: PanelKey, command: impl SurfaceCommand<Out = ()> + 'static) {
-        let _ = self.surface_tx.send(SurfaceJob {
-            target,
-            command: Box::new(command),
-        });
+        let mut queue = CommandQueue::default();
+        queue.push_surface(target, command);
+        queue.apply_mirror(&self.mirror);
     }
 
     /// Sends an already boxed surface command.
     pub fn send_surface_boxed(&self, target: PanelKey, command: Box<dyn ErasedSurfaceCommand>) {
-        let _ = self.surface_tx.send(SurfaceJob { target, command });
-    }
-}
-
-/// Receives commands at the surface root.
-pub struct CommandReceiver {
-    pub(crate) slot_rx: UnboundedReceiver<SlotJob>,
-    pub(crate) surface_rx: UnboundedReceiver<SurfaceJob>,
-}
-
-impl CommandReceiver {
-    /// Creates a connected sender and receiver.
-    pub fn channel() -> (CommandSender, CommandReceiver) {
-        let (slot_tx, slot_rx) = unbounded_channel();
-        let (surface_tx, surface_rx) = unbounded_channel();
-        (
-            CommandSender {
-                slot_tx,
-                surface_tx,
-            },
-            CommandReceiver {
-                slot_rx,
-                surface_rx,
-            },
-        )
+        let mut queue = CommandQueue::default();
+        queue.push_surface_boxed(target, command);
+        queue.apply_mirror(&self.mirror);
     }
 }

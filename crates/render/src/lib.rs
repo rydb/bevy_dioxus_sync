@@ -1,5 +1,7 @@
 extern crate self as bevy_dioxus_render;
 
+pub use manganis;
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -32,18 +34,22 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ColorScheme;
 use crossbeam_channel::{Receiver, Sender};
 use dioxus::html::elements::*;
-use dioxus::html::style::style;
+use dioxus::html::link::link;
 use dioxus_bevy_signals::query::single::use_bevy_single;
-use dioxus_bevy_signals::query::use_bevy_query;
+use dioxus_bevy_signals::query::{
+    ComponentMirrorHandle, Project, use_bevy_query, use_project_field, use_project_field_opt,
+    use_project_or_default,
+};
 use dioxus_core::Element;
 use dioxus_core_macro::{Props, component, rsx};
 use dioxus_hooks::{use_context, use_context_provider, use_future, use_memo, use_signal};
+use dioxus_html::extensions::LinkExtension;
 use dioxus_native::DioxusDocument;
 use dioxus_signals::{ReadableExt, WritableExt};
 use vello::{RenderParams, Renderer as VelloRenderer, Scene, peniko::color::AlphaColor};
 use wgpu::{Extent3d, TextureDimension, TextureFormat};
 
-use crate::layout::{DioxusUi, DioxusUiReceiver, DioxusViewportReceiver, LayoutSystem};
+use crate::layout::{DioxusUi, DioxusViewportReceiver, LayoutSystem};
 use crate::schedule::{EchoEnabled, EchoPending};
 use crate::slots::{FiveSlots, Viewport, slots_surface};
 use crate::worker::{VdomCommand, VdomResult, VdomThreadRegistry};
@@ -266,9 +272,17 @@ struct ExtractedTextureImages(pub HashMap<Entity, Handle<Image>>);
 /// Root ui that hosts the surface layout.
 #[component]
 pub fn dioxus_ui(entity: Entity) -> Element {
-    let layout_receiver = use_context::<DioxusUiReceiver>();
     let viewport_receiver = use_context::<DioxusViewportReceiver>();
-    let mut layout = use_signal(|| Option::<LayoutSystem>::None);
+    let ui_collection = use_bevy_query::<(Entity, &mut DioxusUi), (), _>(|(ui,), _| Some(ui));
+    let ui = use_project_or_default(
+        (entity, ui_collection),
+        |ui: &DioxusUi| Some(ui),
+        DioxusUi::default(),
+    );
+    let layout = use_project_field(ui, |ui: &DioxusUi| &ui.layout);
+    let ui_handle = ui_collection.component_handle::<DioxusUi>(entity);
+    use_context_provider(|| ui_handle.clone());
+
     let viewport_size = use_signal(|| Option::<(u32, u32)>::None);
 
     use_future(move || {
@@ -297,49 +311,36 @@ pub fn dioxus_ui(entity: Entity) -> Element {
     });
     use_context_provider(|| viewport_size);
 
-    // receive layout updates
-    use_future(move || {
-        let value = layout_receiver.clone();
-        async move {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-
-            std::thread::spawn(move || {
-                while let Ok(updated_layout) = value.0.recv() {
-                    if tx.send(updated_layout).is_err() {
-                        break;
-                    }
-                }
-            });
-
-            loop {
-                tokio::select! {
-                    Some(updated_layout) = rx.recv() => {
-                        layout.set(updated_layout);
-                    }
-                    else => break,
-                }
-            }
-        }
-    });
+    let layout = layout.read();
+    let Some(layout) = layout.as_ref() else {
+        return rsx! {};
+    };
+    let Some(ui_handle) = ui_handle else {
+        return rsx! {};
+    };
     rsx! {
-        if let Some(layout) = layout.read().as_ref() {
-            layout_system { entity, layout: layout.clone() }
+        match layout {
+            LayoutSystem::Raw(render) => rsx! {
+                raw_layout_host { render: RawLayout(*render) }
+            },
+            LayoutSystem::FiveSlots(_) => rsx! {
+                five_slots_layout_host { ui, ui_handle }
+            },
         }
     }
 }
 
-/// Renders the layout requested for a surface.
-#[component]
-fn layout_system(entity: Entity, layout: LayoutSystem) -> Element {
-    match layout {
-        LayoutSystem::Raw(render) => rsx! {
-            raw_layout { render: RawLayout(render) }
-        },
-        LayoutSystem::FiveSlots(slots) => rsx! {
-            five_slots_layout { entity, slots }
-        },
-    }
-}
+// /// Renders the layout requested for a surface.
+// fn layout_system(entity: Entity, layout: TrackedReadGuard<DioxusUi>) -> Element {
+//     match layout {
+//         LayoutSystem::Raw(render) => rsx! {
+//             raw_layout { render: RawLayout(render) }
+//         },
+//         LayoutSystem::FiveSlots(slots) => rsx! {
+//             five_slots_layout { entity, slots }
+//         },
+//     }
+// }
 
 /// Renderer for a raw layout.
 #[derive(Clone, Copy, Debug)]
@@ -353,51 +354,53 @@ impl PartialEq for RawLayout {
 
 /// Hosts a raw layout so its hooks keep their own scope.
 #[component]
-fn raw_layout(render: RawLayout) -> Element {
+fn raw_layout_host(render: RawLayout) -> Element {
     (render.0)()
+}
+
+/// Derives the five slots project and mounts the surface.
+#[component]
+fn five_slots_layout_host(
+    ui: Project<DioxusUi>,
+    ui_handle: ComponentMirrorHandle<DioxusUi>,
+) -> Element {
+    let slots = use_project_field_opt(ui, |ui: &DioxusUi| match &ui.layout {
+        Some(LayoutSystem::FiveSlots(slots)) => Some(slots),
+        _ => None,
+    });
+    let Some(slots) = slots else {
+        return rsx! {};
+    };
+    rsx! {
+        five_slots_layout { slots, ui_handle }
+    }
 }
 
 /// Hosts the five slot surface and its window viewport.
 #[component]
-fn five_slots_layout(entity: Entity, slots: FiveSlots) -> Element {
-    let entity = use_signal(|| entity);
-    let slots = use_signal(|| slots);
-    let ui = use_bevy_query::<(Entity, &mut DioxusUi), ()>();
-    let theme = use_memo(move || {
-        ui.get(*entity.read())
-            .and_then(|(_, handle)| {
-                let layout = handle.read();
-                match &layout.layout {
-                    Some(LayoutSystem::FiveSlots(slots)) => Some(slots.theme),
-                    _ => None,
-                }
-            })
-            .unwrap_or_default()
-    });
+fn five_slots_layout(
+    slots: Project<FiveSlots>,
+    ui_handle: ComponentMirrorHandle<DioxusUi>,
+) -> Element {
+    let theme = use_project_field(slots, |slots: &FiveSlots| &slots.theme);
     let (_window, resolution) =
         use_bevy_single::<(Entity, &mut DioxusUiResolution), With<DioxusWindowUiQuad>>();
-    let viewport = use_memo(move || {
-        let size = resolution.read_ok(|resolution| *resolution.read()).ok();
-        match size {
-            Some(DioxusUiResolution(width, height)) if width > 0 && height > 0 => Some(Viewport {
-                width_px: width,
-                height_px: height,
-            }),
-            _ => None,
-        }
-    });
-    let slot_display = use_memo(move || {
-        (*viewport.read()).map(|viewport| {
-            rsx! {
-                slots_surface { slots, viewport }
-            }
-        })
+    let viewport = use_memo(move || match resolution.read() {
+        Ok(resolution) if resolution.0 > 0 && resolution.1 > 0 => Some(Viewport {
+            width_px: resolution.0,
+            height_px: resolution.1,
+        }),
+        _ => None,
     });
 
     rsx! {
-        style { key: "{theme.read().id}", "{theme.read().css}" }
-        for element in slot_display.read().iter() {
-            {element}
+        link {
+            key: "{theme.read().id}",
+            rel: "stylesheet",
+            href: "{theme.read().asset}",
+        }
+        if let Some(viewport) = viewport.read().as_ref() {
+            slots_surface { slots, ui_handle, viewport: *viewport }
         }
     }
 }

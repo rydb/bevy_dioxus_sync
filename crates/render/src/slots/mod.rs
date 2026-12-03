@@ -16,9 +16,9 @@ mod tests;
 
 pub use bevy_dioxus_slots_macro::{Tab, theme};
 pub use command::{
-    CloseSlot, CommandQueue, CommandReceiver, CommandSender, ErasedSlotCommand,
-    ErasedSurfaceCommand, MinimizeSlot, MoveFloat, OpenSlot, RaiseFloat, ResizeFloat, ResizeSlot,
-    SelectTab, SlotCommand, SlotContext, SurfaceCommand, SurfaceContext, TitleOpCommand,
+    CloseSlot, CommandQueue, CommandSender, ErasedSlotCommand, ErasedSurfaceCommand, MinimizeSlot,
+    MoveFloat, OpenSlot, RaiseFloat, ResizeFloat, ResizeSlot, SelectTab, SlotCommand, SlotContext,
+    SurfaceCommand, SurfaceContext, TitleOpCommand,
 };
 pub use float::{FloatError, FloatPanel, FloatPanels, FreePanelPosition};
 pub use percent::{Percent, PercentSize};
@@ -27,10 +27,12 @@ pub use slot::{
     TitleBar,
 };
 pub use solver::{
-    CENTER_MIN_PX, EDGE_GRIP_PX, EDGE_MAX_PERCENT, EDGE_MIN_PERCENT, EDGE_MIN_PX, EDGE_SHARE,
-    MIN_VISIBLE_PERCENT, RectPx, ResizeEdge, SlotRects, TITLE_BAR_PX, Vec2Px, Viewport,
-    anchored_rect, center_rect, clamp_inside, clamp_size, clamp_visible, edge_bounds, float_anchor,
-    size_from_px, slides, slot_rects, split_title,
+    CENTER_MIN_PX, EDGE_GRIP_GRAB_BUFFER_PX, EDGE_GRIP_VISUAL_PX, EDGE_MAX_PERCENT,
+    EDGE_MIN_PERCENT, EDGE_MIN_PX, EDGE_SHARE, FLOAT_Z_BASE, GRIP_Z_INDEX, MIN_VISIBLE_PERCENT,
+    MINIMIZED_Z_INDEX, RectPx, ResizeEdge, SlotRects, TAB_TITLE_MAX_CHARS, TITLE_BAR_PX,
+    TITLE_MIN_SPACE_OFFSET_PX, Vec2Px, Viewport, anchored_rect, center_rect, clamp_inside,
+    clamp_size, clamp_visible, edge_bounds, float_anchor, size_from_px, slides, slot_rects,
+    split_title, tab_title_space,
 };
 pub use surface::{
     FloatLayout, GripAxis, PanelKey, SlotGrip, SlotLayout, SlotLayouts, SurfaceLayout, hit_test,

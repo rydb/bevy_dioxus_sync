@@ -12,7 +12,19 @@ pub const EDGE_MAX_PERCENT: Percent = Percent::new(45);
 /// Smallest center region kept when an edge is resized.
 pub const CENTER_MIN_PX: u32 = 120;
 /// Thickness of an edge grip in pixels.
-pub const EDGE_GRIP_PX: u32 = 8;
+pub const EDGE_GRIP_VISUAL_PX: u32 = 6;
+/// Extra size around an edge grip that accepts a drag.
+pub const EDGE_GRIP_GRAB_BUFFER_PX: u32 = 6;
+/// Stacking order of an edge grip above the slot panels.
+pub const GRIP_Z_INDEX: i32 = 1;
+/// Stacking order of the float layer above the edge grips.
+pub const FLOAT_Z_BASE: i32 = 10;
+/// Stacking order of the minimized float layer above open floats.
+pub const MINIMIZED_Z_INDEX: i32 = 20;
+/// Space kept clear per title bar op after a tab title.
+pub const TITLE_MIN_SPACE_OFFSET_PX: u32 = 28;
+/// Largest number of characters a tab title shows.
+pub const TAB_TITLE_MAX_CHARS: u32 = 10;
 /// Pixel height of one title bar.
 pub const TITLE_BAR_PX: u32 = 24;
 /// Percent of a floating slot that must stay visible.
@@ -120,6 +132,28 @@ pub fn slot_rects(slots: &FiveSlots, viewport: Viewport) -> SlotRects {
     let height = viewport.height_px;
     let rule = slots.edge_fill_rule;
 
+    // Grips sit in their own band between the center and each occupied edge.
+    let grip_top = if slots.top.is_occupied() {
+        EDGE_GRIP_VISUAL_PX
+    } else {
+        0
+    };
+    let grip_bottom = if slots.bottom.is_occupied() {
+        EDGE_GRIP_VISUAL_PX
+    } else {
+        0
+    };
+    let grip_left = if slots.left.is_occupied() {
+        EDGE_GRIP_VISUAL_PX
+    } else {
+        0
+    };
+    let grip_right = if slots.right.is_occupied() {
+        EDGE_GRIP_VISUAL_PX
+    } else {
+        0
+    };
+
     // Each occupied edge takes its own share. A short axis squeezes both
     // edges proportionally so the center keeps its minimum when possible.
     let raw_top = if slots.top.is_occupied() {
@@ -132,7 +166,11 @@ pub fn slot_rects(slots: &FiveSlots, viewport: Viewport) -> SlotRects {
     } else {
         0
     };
-    let (top_h, bottom_h) = fitted_pair(raw_top, raw_bottom, height);
+    let (top_h, bottom_h) = fitted_pair(
+        raw_top,
+        raw_bottom,
+        height.saturating_sub(grip_top + grip_bottom),
+    );
 
     let raw_left = if slots.left.is_occupied() {
         slots.edge_sizes.left.as_px(width)
@@ -144,7 +182,11 @@ pub fn slot_rects(slots: &FiveSlots, viewport: Viewport) -> SlotRects {
     } else {
         0
     };
-    let (left_w, right_w) = fitted_pair(raw_left, raw_right, width);
+    let (left_w, right_w) = fitted_pair(
+        raw_left,
+        raw_right,
+        width.saturating_sub(grip_left + grip_right),
+    );
 
     let band_x = left_w as i32;
     let band_y = top_h as i32;
@@ -156,38 +198,88 @@ pub fn slot_rects(slots: &FiveSlots, viewport: Viewport) -> SlotRects {
     let (left_y, left_h) = rule.axis_span(SlotSide::Left, height, top_h, bottom_h);
     let (right_y, right_h) = rule.axis_span(SlotSide::Right, height, top_h, bottom_h);
 
+    let half = EDGE_GRIP_VISUAL_PX / 2;
     SlotRects {
-        top: slots.top.is_occupied().then_some(RectPx {
-            x: top_x,
-            y: 0,
-            w: top_w,
-            h: top_h,
-        }),
-        bottom: slots.bottom.is_occupied().then_some(RectPx {
-            x: bottom_x,
-            y: height.saturating_sub(bottom_h) as i32,
-            w: bottom_w,
-            h: bottom_h,
-        }),
-        left: slots.left.is_occupied().then_some(RectPx {
-            x: 0,
-            y: left_y,
-            w: left_w,
-            h: left_h,
-        }),
-        right: slots.right.is_occupied().then_some(RectPx {
-            x: width.saturating_sub(right_w) as i32,
-            y: right_y,
-            w: right_w,
-            h: right_h,
-        }),
-        center: RectPx {
-            x: band_x,
-            y: band_y,
-            w: band_w,
-            h: band_h,
-        },
+        top: slots.top.is_occupied().then_some(inset_interior(
+            RectPx {
+                x: top_x,
+                y: 0,
+                w: top_w,
+                h: top_h,
+            },
+            viewport,
+            half,
+        )),
+        bottom: slots.bottom.is_occupied().then_some(inset_interior(
+            RectPx {
+                x: bottom_x,
+                y: height.saturating_sub(bottom_h) as i32,
+                w: bottom_w,
+                h: bottom_h,
+            },
+            viewport,
+            half,
+        )),
+        left: slots.left.is_occupied().then_some(inset_interior(
+            RectPx {
+                x: 0,
+                y: left_y,
+                w: left_w,
+                h: left_h,
+            },
+            viewport,
+            half,
+        )),
+        right: slots.right.is_occupied().then_some(inset_interior(
+            RectPx {
+                x: width.saturating_sub(right_w) as i32,
+                y: right_y,
+                w: right_w,
+                h: right_h,
+            },
+            viewport,
+            half,
+        )),
+        center: inset_interior(
+            RectPx {
+                x: band_x,
+                y: band_y,
+                w: band_w,
+                h: band_h,
+            },
+            viewport,
+            half,
+        ),
     }
+}
+
+/// Reserves half a grip on every interior side of a rectangle.
+fn inset_interior(rect: RectPx, viewport: Viewport, amount: u32) -> RectPx {
+    let left = if rect.x > 0 { amount } else { 0 };
+    let top = if rect.y > 0 { amount } else { 0 };
+    let right = if rect.right() < viewport.width_px as i32 {
+        amount
+    } else {
+        0
+    };
+    let bottom = if rect.bottom() < viewport.height_px as i32 {
+        amount
+    } else {
+        0
+    };
+    RectPx {
+        x: rect.x.saturating_add(left as i32),
+        y: rect.y.saturating_add(top as i32),
+        w: rect.w.saturating_sub(left).saturating_sub(right),
+        h: rect.h.saturating_sub(top).saturating_sub(bottom),
+    }
+}
+
+/// Returns the width available to a tab title in a title bar.
+pub fn tab_title_space(title_width_px: u32, ops: usize, tabs: usize) -> u32 {
+    let tabs = tabs.max(1) as u32;
+    let shrunk_offset = (ops as u32).saturating_mul(TITLE_MIN_SPACE_OFFSET_PX);
+    title_width_px.saturating_sub(shrunk_offset) / tabs
 }
 
 /// Fits two edge sizes on one axis while reserving the center minimum.
@@ -209,7 +301,7 @@ fn fitted_pair(first: u32, second: u32, axis: u32) -> (u32, u32) {
 
 /// Returns the minimum and maximum pixel size of one edge.
 pub fn edge_bounds(side: SlotSide, slots: &FiveSlots, viewport: Viewport) -> (u32, u32) {
-    let (axis, other) = match side {
+    let (axis, other, other_occupied) = match side {
         SlotSide::Top => (
             viewport.height_px,
             if slots.bottom.is_occupied() {
@@ -217,6 +309,7 @@ pub fn edge_bounds(side: SlotSide, slots: &FiveSlots, viewport: Viewport) -> (u3
             } else {
                 0
             },
+            slots.bottom.is_occupied(),
         ),
         SlotSide::Bottom => (
             viewport.height_px,
@@ -225,6 +318,7 @@ pub fn edge_bounds(side: SlotSide, slots: &FiveSlots, viewport: Viewport) -> (u3
             } else {
                 0
             },
+            slots.top.is_occupied(),
         ),
         SlotSide::Left => (
             viewport.width_px,
@@ -233,6 +327,7 @@ pub fn edge_bounds(side: SlotSide, slots: &FiveSlots, viewport: Viewport) -> (u3
             } else {
                 0
             },
+            slots.right.is_occupied(),
         ),
         SlotSide::Right => (
             viewport.width_px,
@@ -241,13 +336,29 @@ pub fn edge_bounds(side: SlotSide, slots: &FiveSlots, viewport: Viewport) -> (u3
             } else {
                 0
             },
+            slots.left.is_occupied(),
         ),
-        SlotSide::Center => (0, 0),
+        SlotSide::Center => (0, 0, false),
+    };
+    let grip_self = if slots.slot(side).is_occupied() {
+        EDGE_GRIP_VISUAL_PX
+    } else {
+        0
+    };
+    let grip_other = if other_occupied {
+        EDGE_GRIP_VISUAL_PX
+    } else {
+        0
     };
     let min = EDGE_MIN_PERCENT.as_px(axis).max(EDGE_MIN_PX).min(axis);
     let max = EDGE_MAX_PERCENT
         .as_px(axis)
-        .min(axis.saturating_sub(other).saturating_sub(CENTER_MIN_PX))
+        .min(
+            axis.saturating_sub(other)
+                .saturating_sub(CENTER_MIN_PX)
+                .saturating_sub(grip_self)
+                .saturating_sub(grip_other),
+        )
         .max(min)
         .min(axis);
     (min, max)

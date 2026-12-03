@@ -1,26 +1,28 @@
 use std::any::TypeId;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use bevy_window::SystemCursorIcon;
 use dioxus::prelude::*;
+use dioxus_bevy_signals::query::{ComponentMirrorHandle, Project};
 use dioxus_core::{Element, Event, VNode, use_hook};
 use dioxus_core_macro::{Props, component, rsx};
 use dioxus_hooks::{use_context_provider, use_future, use_memo, use_signal};
-use dioxus_signals::{ReadSignal, ReadableExt, Signal, WritableExt};
+use dioxus_signals::{ReadableExt, Signal, WritableExt};
 
 use crate::SurfaceCursorHint;
-use crate::layout::DioxusPointerReceiver;
+use crate::layout::{DioxusPointerReceiver, DioxusUi};
 
 use super::CapturedPointer;
 use super::command::{
-    CommandQueue, CommandReceiver, CommandSender, MoveFloat, OpenSlot, RaiseFloat, ResizeFloat,
-    ResizeSlot, SelectTab, TitleOpCommand,
+    CommandSender, MoveFloat, OpenSlot, RaiseFloat, ResizeFloat, ResizeSlot, SelectTab,
+    TitleOpCommand,
 };
 use super::float::{FloatKey, FloatPanel};
 use super::slot::{EdgeResizeRule, FiveSlots, Slot, SlotSide, SlotState, TitleBar};
 use super::solver::{
-    EDGE_GRIP_PX, RectPx, ResizeEdge, Vec2Px, Viewport, clamp_inside, float_anchor,
-    minimized_bar_rect, minimized_handle_rect, slot_rects, split_title,
+    EDGE_GRIP_GRAB_BUFFER_PX, EDGE_GRIP_VISUAL_PX, FLOAT_Z_BASE, GRIP_Z_INDEX, MINIMIZED_Z_INDEX,
+    RectPx, ResizeEdge, TAB_TITLE_MAX_CHARS, Vec2Px, Viewport, clamp_inside, float_anchor,
+    minimized_bar_rect, minimized_handle_rect, slot_rects, split_title, tab_title_space,
 };
 use super::style::SlotsStyle;
 use super::tab::TabFn;
@@ -97,11 +99,14 @@ pub enum GripAxis {
     Vertical,
 }
 
-/// Grab area of one resizable edge.
+/// One resizable edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotGrip {
     pub side: SlotSide,
+    /// Painted grip bar.
     pub rect: RectPx,
+    /// Drag area around the bar.
+    pub grab: RectPx,
     pub axis: GripAxis,
     pub start_px: u32,
 }
@@ -142,9 +147,11 @@ pub fn layout(slots: &FiveSlots, viewport: Viewport) -> SurfaceLayout {
                     continue;
                 }
                 if rule == EdgeResizeRule::Resize {
+                    let rect = edge_restore_grip(side, viewport);
                     layout.slot_grips.push(SlotGrip {
                         side,
-                        rect: edge_restore_grip(side, viewport),
+                        rect,
+                        grab: grip_grab_rect(side, rect, viewport),
                         axis: grip_axis(side),
                         start_px: 0,
                     });
@@ -175,13 +182,15 @@ pub fn layout(slots: &FiveSlots, viewport: Viewport) -> SurfaceLayout {
                 );
                 if side != SlotSide::Center {
                     let start_px = match side {
-                        SlotSide::Top | SlotSide::Bottom => rect.h,
-                        SlotSide::Left | SlotSide::Right => rect.w,
+                        SlotSide::Top | SlotSide::Bottom => rect.h + EDGE_GRIP_VISUAL_PX / 2,
+                        SlotSide::Left | SlotSide::Right => rect.w + EDGE_GRIP_VISUAL_PX / 2,
                         SlotSide::Center => 0,
                     };
+                    let rect = edge_grip_rect(side, rect, viewport);
                     layout.slot_grips.push(SlotGrip {
                         side,
-                        rect: edge_grip_rect(side, rect, viewport),
+                        rect,
+                        grab: grip_grab_rect(side, rect, viewport),
                         axis: grip_axis(side),
                         start_px,
                     });
@@ -207,7 +216,7 @@ pub fn layout(slots: &FiveSlots, viewport: Viewport) -> SurfaceLayout {
                     rect,
                     title_rect,
                     content_rect,
-                    z: 10 + index as i32,
+                    z: FLOAT_Z_BASE + index as i32,
                 });
             }
         }
@@ -228,34 +237,54 @@ fn grip_axis(side: SlotSide) -> GripAxis {
     }
 }
 
-/// Returns the grip centered on an open edge boundary.
+/// Returns the drag area around a grip bar.
+fn grip_grab_rect(side: SlotSide, rect: RectPx, viewport: Viewport) -> RectPx {
+    let half = (EDGE_GRIP_GRAB_BUFFER_PX / 2) as i32;
+    let grab = match side {
+        SlotSide::Left | SlotSide::Right => RectPx {
+            x: rect.x.saturating_sub(half),
+            y: rect.y,
+            w: rect.w.saturating_add(EDGE_GRIP_GRAB_BUFFER_PX),
+            h: rect.h,
+        },
+        SlotSide::Top | SlotSide::Bottom => RectPx {
+            x: rect.x,
+            y: rect.y.saturating_sub(half),
+            w: rect.w,
+            h: rect.h.saturating_add(EDGE_GRIP_GRAB_BUFFER_PX),
+        },
+        SlotSide::Center => RectPx::ZERO,
+    };
+    clamp_inside(grab, float_anchor(viewport))
+}
+
+/// Returns the grip band in the space reserved next to a slot edge.
 fn edge_grip_rect(side: SlotSide, slot: RectPx, viewport: Viewport) -> RectPx {
-    let thickness = EDGE_GRIP_PX;
-    let half = (thickness / 2) as i32;
+    let thickness = EDGE_GRIP_VISUAL_PX as i32;
     let rect = match side {
         SlotSide::Left => RectPx {
-            x: slot.right().saturating_sub(half),
+            x: slot.right(),
             y: slot.y,
-            w: thickness,
+            w: EDGE_GRIP_VISUAL_PX,
             h: slot.h,
         },
         SlotSide::Right => RectPx {
-            x: slot.x.saturating_sub(half),
+            x: slot.x.saturating_sub(thickness),
             y: slot.y,
-            w: thickness,
+            w: EDGE_GRIP_VISUAL_PX,
             h: slot.h,
         },
         SlotSide::Top => RectPx {
             x: slot.x,
-            y: slot.bottom().saturating_sub(half),
+            y: slot.bottom(),
             w: slot.w,
-            h: thickness,
+            h: EDGE_GRIP_VISUAL_PX,
         },
         SlotSide::Bottom => RectPx {
             x: slot.x,
-            y: slot.y.saturating_sub(half),
+            y: slot.y.saturating_sub(thickness),
             w: slot.w,
-            h: thickness,
+            h: EDGE_GRIP_VISUAL_PX,
         },
         SlotSide::Center => RectPx::ZERO,
     };
@@ -264,7 +293,7 @@ fn edge_grip_rect(side: SlotSide, slot: RectPx, viewport: Viewport) -> RectPx {
 
 /// Returns the restore grip along a surface edge.
 fn edge_restore_grip(side: SlotSide, viewport: Viewport) -> RectPx {
-    let thickness = EDGE_GRIP_PX;
+    let thickness = EDGE_GRIP_VISUAL_PX;
     let width = viewport.width_px;
     let height = viewport.height_px;
     let rect = match side {
@@ -316,7 +345,7 @@ pub fn hit_test(layout: &SurfaceLayout, point: Vec2Px) -> Option<PanelKey> {
     if let Some(grip) = layout
         .slot_grips
         .iter()
-        .find(|grip| grip.rect.contains(point))
+        .find(|grip| grip.grab.contains(point))
     {
         return Some(PanelKey::SlotResize(grip.side));
     }
@@ -351,62 +380,39 @@ struct DragState {
     origin: Vec2Px,
 }
 
-type CommandChannel = (CommandSender, Arc<Mutex<Option<CommandReceiver>>>);
-
-fn command_channel() -> CommandChannel {
-    let (sender, receiver) = CommandReceiver::channel();
-    (sender, Arc::new(Mutex::new(Some(receiver))))
+fn command_sender(ui: ComponentMirrorHandle<DioxusUi>) -> CommandSender {
+    CommandSender::new(ui)
 }
 
 /// Renders the five slots and the floating collection.
 #[component]
-pub fn slots_surface(slots: Signal<FiveSlots>, viewport: ReadSignal<Viewport>) -> Element {
-    let surface_layout = use_memo(move || layout(&slots.read(), *viewport.read()));
-    let drag = use_signal(|| Option::<DragState>::None);
-    let (command_sender, receiver_cell) = use_hook(command_channel);
-    let pointer_receiver = use_context::<DioxusPointerReceiver>();
-    let cursor_hint = use_context::<SurfaceCursorHint>();
-    use_context_provider(|| command_sender.clone());
-
-    let mut slots_for_commands = slots;
-    let command_receiver_cell = receiver_cell.clone();
-    use_future(move || {
-        let receiver = command_receiver_cell
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take());
-        async move {
-            let Some(mut receiver) = receiver else {
-                return;
-            };
-            loop {
-                let mut queue = CommandQueue::default();
-                tokio::select! {
-                    Some(job) = receiver.slot_rx.recv() => queue.push_slot_job(job),
-                    Some(job) = receiver.surface_rx.recv() => queue.push_surface_job(job),
-                    else => break,
-                }
-                while let Ok(job) = receiver.slot_rx.try_recv() {
-                    queue.push_slot_job(job);
-                }
-                while let Ok(job) = receiver.surface_rx.try_recv() {
-                    queue.push_surface_job(job);
-                }
-                queue.apply(&mut slots_for_commands.write());
-            }
-        }
+pub fn slots_surface(
+    slots: Project<FiveSlots>,
+    ui_handle: ComponentMirrorHandle<DioxusUi>,
+    viewport: Viewport,
+) -> Element {
+    let surface_layout = use_memo(move || layout(&slots.read(), viewport));
+    let mut drag = use_signal(|| Option::<DragState>::None);
+    let active_grip = use_memo(move || {
+        drag.read().as_ref().and_then(|state| match state.kind {
+            DragKind::SlotResize { side, .. } => Some(side),
+            _ => None,
+        })
     });
+    let command_sender = use_hook(|| command_sender(ui_handle.clone()));
+    let render_sender = use_hook(|| command_sender.clone());
+    let pointer_receiver = use_context::<DioxusPointerReceiver>();
+    let pointer_receiver = use_hook(|| pointer_receiver.clone());
+    let cursor_hint = use_context::<SurfaceCursorHint>();
+    let render_hint = use_hook(|| cursor_hint.clone());
+    let future_hint = use_hook(|| cursor_hint.clone());
+    let future_sender = use_hook(|| command_sender.clone());
+    use_context_provider(|| render_sender.clone());
 
-    let mut drag_for_capture = drag;
-    let command_sender_for_capture = command_sender.clone();
-    let command_sender_for_render = command_sender.clone();
-    let cursor_hint_for_capture = cursor_hint.clone();
-    let viewport_for_capture = viewport;
-    let capture_receiver = pointer_receiver.clone();
     use_future(move || {
-        let receiver = capture_receiver.clone();
-        let sender = command_sender_for_capture.clone();
-        let hint = cursor_hint_for_capture.clone();
+        let receiver = pointer_receiver.clone();
+        let sender = future_sender.clone();
+        let hint = future_hint.clone();
         async move {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             std::thread::spawn(move || {
@@ -419,14 +425,13 @@ pub fn slots_surface(slots: Signal<FiveSlots>, viewport: ReadSignal<Viewport>) -
             while let Some(message) = rx.recv().await {
                 match message {
                     CapturedPointer::Move(pointer) => {
-                        let Some(state) = *drag_for_capture.read() else {
+                        let Some(state) = *drag.read() else {
                             continue;
                         };
                         let delta = Vec2Px {
                             x: pointer.x - state.origin.x,
                             y: pointer.y - state.origin.y,
                         };
-                        let viewport = *viewport_for_capture.read();
                         let bounds = float_anchor(viewport);
                         match state.kind {
                             DragKind::Move { start } => sender.send_surface(
@@ -469,7 +474,7 @@ pub fn slots_surface(slots: Signal<FiveSlots>, viewport: ReadSignal<Viewport>) -
                         }
                     }
                     CapturedPointer::Up => {
-                        drag_for_capture.set(None);
+                        drag.set(None);
                         let _ = hint.0.send(None);
                     }
                 }
@@ -479,7 +484,7 @@ pub fn slots_surface(slots: Signal<FiveSlots>, viewport: ReadSignal<Viewport>) -
 
     rsx! {
         div {
-            class: "slot-surface",
+            class: "slot-surface {SlotsStyle::slot_surface}",
             position: "absolute",
             left: "0",
             top: "0",
@@ -492,17 +497,14 @@ pub fn slots_surface(slots: Signal<FiveSlots>, viewport: ReadSignal<Viewport>) -
                     slots.read().slot(side),
                     surface_layout.read().slots.get(side),
                     surface_layout.read().minimized_handle(side),
-                    command_sender_for_render.clone(),
+                    render_sender.clone(),
                 )}
             }
             for float in surface_layout.read().floats.iter().copied() {
                 {render_float(
                     float,
-                    slots
-                        .read()
-                        .float_panels
-                        .float_by_key(FloatKey::from_raw(float.raw)),
-                    command_sender_for_render.clone(),
+                    slots.read().float_panels.float_raw(float.raw),
+                    render_sender.clone(),
                     drag,
                 )}
             }
@@ -510,15 +512,13 @@ pub fn slots_surface(slots: Signal<FiveSlots>, viewport: ReadSignal<Viewport>) -
                 {
                     let layout = surface_layout.read();
                     let model = slots.read();
-                    render_minimized_bar(bar, &layout.minimized_floats, &model, command_sender_for_render)
+                    render_minimized_bar(bar, &layout.minimized_floats, &model, render_sender.clone())
                 }
             }
             for grip in surface_layout.read().slot_grips.iter().copied() {
                 {
-                    let active = drag.read().as_ref().is_some_and(|state| {
-                        matches!(state.kind, DragKind::SlotResize { side, .. } if side == grip.side)
-                    });
-                    render_slot_grip(grip, active, drag, cursor_hint.clone())
+                    let active = *active_grip.read() == Some(grip.side);
+                    render_slot_grip(grip, active, drag, render_hint.clone())
                 }
             }
         }
@@ -534,32 +534,36 @@ fn render_slot_grip(
     let side = grip.side;
     let start_px = grip.start_px;
     let rect = grip.rect;
+    let grab = grip.grab;
+    let bar_left = rect.x.saturating_sub(grab.x);
+    let bar_top = rect.y.saturating_sub(grab.y);
     let cursor = match grip.axis {
         GripAxis::Horizontal => "ew",
         GripAxis::Vertical => "ns",
     };
     let key = format!("grip-{:?}", side);
-    let class = if active {
+    let bar_class = if active {
         format!(
-            "catch-events slot-grip {} {}",
+            "slot-grip slot-grip-active {} {}",
             SlotsStyle::slot_grip,
             SlotsStyle::slot_grip_active
         )
     } else {
-        format!("catch-events slot-grip {}", SlotsStyle::slot_grip)
+        format!("slot-grip {}", SlotsStyle::slot_grip)
     };
     rsx! {
         div {
             key: "{key}",
-            class: "{class}",
+            class: "catch-events slot-grip-grab",
             position: "absolute",
-            left: "{rect.x}px",
-            top: "{rect.y}px",
-            width: "{rect.w}px",
-            height: "{rect.h}px",
-            z_index: 5,
+            left: "{grab.x}px",
+            top: "{grab.y}px",
+            width: "{grab.w}px",
+            height: "{grab.h}px",
+            background: "transparent",
             cursor: "{cursor}",
             pointer_events: "auto",
+            z_index: GRIP_Z_INDEX,
             onpointerdown: move |event| {
                 event.stop_propagation();
                 let coords = event.client_coordinates();
@@ -574,6 +578,14 @@ fn render_slot_grip(
                     origin: pointer_of(coords.x, coords.y),
                 }));
             },
+            div {
+                class: "{bar_class}",
+                position: "absolute",
+                left: "{bar_left}px",
+                top: "{bar_top}px",
+                width: "{rect.w}px",
+                height: "{rect.h}px",
+            }
         }
     }
 }
@@ -611,7 +623,9 @@ fn render_slot(
             let title = geometry.title_rect;
             let body = geometry.content_rect;
             let target = PanelKey::Slot(side);
-            let tabs = render_tabs(slot, side, None, target, sender.clone());
+            let ops_count = slot.title_bar.ops().map_or(0, |ops| ops.iter().count());
+            let title_space = tab_title_space(title.w, ops_count, slot.tab_ids().len());
+            let tabs = render_tabs(slot, side, None, target, sender.clone(), title_space);
             let ops = render_ops(slot, target, sender.clone());
             let content = render_visible_tabs(slot);
             rsx! {
@@ -623,7 +637,6 @@ fn render_slot(
                     top: "{rect.y}px",
                     width: "{rect.w}px",
                     height: "{rect.h}px",
-                    z_index: 1,
                     box_sizing: "border-box",
                     div {
                         class: "slot-title {SlotsStyle::slot_title}",
@@ -632,7 +645,6 @@ fn render_slot(
                         top: "0",
                         width: "{title.w}px",
                         height: "{title.h}px",
-                        z_index: 2,
                         box_sizing: "border-box",
                         {tabs}
                         {ops}
@@ -644,13 +656,44 @@ fn render_slot(
                         top: "{title.h}px",
                         width: "{body.w}px",
                         height: "{body.h}px",
-                        z_index: 2,
                         box_sizing: "border-box",
                         overflow: "hidden",
                         {content}
                     }
+                    {render_slot_outline(None)}
                 }
             }
+        }
+    }
+}
+
+/// Renders a one pixel outline inside a panel.
+fn render_slot_outline(z_index: Option<i32>) -> Element {
+    let Some(z_index) = z_index else {
+        return rsx! {
+            div {
+                class: "slot-outline",
+                position: "absolute",
+                left: "0",
+                top: "0",
+                width: "100%",
+                height: "100%",
+                box_sizing: "border-box",
+                pointer_events: "none",
+            }
+        };
+    };
+    rsx! {
+        div {
+            class: "slot-outline",
+            position: "absolute",
+            left: "0",
+            top: "0",
+            width: "100%",
+            height: "100%",
+            box_sizing: "border-box",
+            pointer_events: "none",
+            z_index,
         }
     }
 }
@@ -682,12 +725,15 @@ fn render_float(
         Vec::new()
     };
     let movable = matches!(slot.title_bar, TitleBar::Enabled { .. });
+    let ops_count = slot.title_bar.ops().map_or(0, |ops| ops.iter().count());
+    let title_space = tab_title_space(title.w, ops_count, slot.tab_ids().len());
     let tabs = render_tabs(
         slot,
         SlotSide::Center,
         Some(geometry.raw),
         target,
         sender.clone(),
+        title_space,
     );
     let ops = render_ops(slot, target, sender.clone());
     let content = render_visible_tabs(slot);
@@ -748,6 +794,7 @@ fn render_float(
             for (edge, rect) in handles {
                 {render_resize_handle(target, edge, geometry.rect, rect, drag)}
             }
+            {render_slot_outline(Some(inner_z + 1))}
         }
     }
 }
@@ -763,7 +810,7 @@ fn render_slot_handle(side: SlotSide, rect: RectPx, sender: CommandSender) -> El
             top: "{rect.y}px",
             width: "{rect.w}px",
             height: "{rect.h}px",
-            z_index: 20,
+            z_index: MINIMIZED_Z_INDEX,
             box_sizing: "border-box",
             onpointerdown: move |event| {
                 event.stop_propagation();
@@ -802,7 +849,7 @@ fn render_minimized_bar(
             top: "{rect.y}px",
             width: "{rect.w}px",
             height: "{rect.h}px",
-            z_index: 20,
+            z_index: MINIMIZED_Z_INDEX,
             box_sizing: "border-box",
             overflow: "hidden",
             for entry in entries {
@@ -834,32 +881,46 @@ fn render_tabs(
     float: Option<u64>,
     target: PanelKey,
     sender: CommandSender,
+    title_space: u32,
 ) -> Element {
     let tabs = tab_renders(slot, side, float);
     rsx! {
         for tab in tabs {
-            {render_tab(tab, target, sender.clone())}
+            {render_tab(tab, target, sender.clone(), title_space)}
         }
     }
 }
 
-fn render_tab(tab: TabRender, target: PanelKey, sender: CommandSender) -> Element {
+fn render_tab(
+    tab: TabRender,
+    target: PanelKey,
+    sender: CommandSender,
+    title_space: u32,
+) -> Element {
     let key = format!("{:?}", tab.key);
     let class = if tab.active {
-        "slot-tab-active"
+        format!("slot-tab-active {}", SlotsStyle::slot_tab_active)
     } else {
-        "slot-tab"
+        format!("slot-tab {}", SlotsStyle::slot_tab)
     };
+    let max_width = format!("min({title_space}px, {TAB_TITLE_MAX_CHARS}ch)");
     let id = tab.id;
     rsx! {
         button {
             key: "{key}",
             class: "{class}",
+            max_width: "{title_space}px",
+            box_sizing: "border-box",
+            overflow: "hidden",
             onpointerdown: move |event| {
                 event.stop_propagation();
                 sender.send_slot(target, SelectTab(id));
             },
-            "{tab.title}"
+            div {
+                class: "slot-tab-label {SlotsStyle::slot_tab_label}",
+                max_width: "{max_width}",
+                span { "{tab.title}" }
+            }
         }
     }
 }
